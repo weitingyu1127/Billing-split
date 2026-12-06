@@ -1,11 +1,12 @@
 .sb-fees .sb-fee-mode {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
-  padding: 3px;
+  padding: 4px 2px;
   border: 1px solid var(--line, #d4e0d6);
   border-radius: 11px;
   background: #edf3ee;
+  font-size: 14px;
 }
 
 .sb-fees .sb-fee-mode button {

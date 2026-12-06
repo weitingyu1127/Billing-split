@@ -159,3 +159,37 @@ body { margin: 0; min-width: 320px; }
 }
 
 .black-word {color: #000;}
+
+.sb-item-breakdown {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0;
+  font-size: 14px;
+}
+
+.sb-item-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sb-item-breakdown-row span:first-child {
+  overflow-wrap: anywhere;
+}
+
+.sb-item-breakdown-row span:last-child {
+  white-space: nowrap;
+}
+
+.sb-payment-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #d4e0d6);
+  border-radius: 9px;
+  background-color: #f7faf7;
+  color: var(--ink, #172a21);
+  color-scheme: light;
+  font: inherit;
+  font-size: 16px;
+}

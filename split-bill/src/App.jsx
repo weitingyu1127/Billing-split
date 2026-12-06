@@ -3,13 +3,14 @@ import './App.css'
 import ParticipantCard from './components/ParticipantCard.jsx'
 import ItemsCard from './components/ItemsCard.jsx'
 import FeesCard from './components/FeesCard.jsx'
+import ResultCard from './components/ResultCard.jsx'
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
 })
 
-function money(cents) {
+function decimalMoney(cents) {
   return currency.format(cents / 100)
 }
 
@@ -23,16 +24,18 @@ function toCents(value, optional = false) {
 }
 
 function getFeeCents(fee, subtotalCents) {
-  const amount = toCents(fee.value, true)
+  if (fee.mode === 'none') return 0
 
-  if (amount === null || fee.mode === 'amount') return amount
+  const amount = toCents(fee.value)
 
-  // 例如 8.25% 會轉成 825，再除以 10,000。
-  // 加 5,000 後做整數除法，將結果四捨五入到美分。
-  return Number((BigInt(subtotalCents) * BigInt(amount) + 5000n) / 10000n)
+  if (amount === null || amount <= 0) return null
+  if (fee.mode === 'amount') return amount
+
+  return Number(
+    (BigInt(subtotalCents) * BigInt(amount) + 5000n) / 10000n,
+  )
 }
-// Allocate whole cents first, then give the remaining cents to the largest
-// fractional shares. Equal remainders follow the order of the participants list.
+
 function allocateCents(total, weights) {
   const weightTotal = BigInt(weights.reduce((sum, weight) => sum + weight, 0))
   if (weightTotal === 0n) return weights.map(() => 0)
@@ -60,34 +63,57 @@ function calculateBill(participants, items, tax, tip) {
   if (participants.length === 0) {
     return { error: 'Add at least one participant.' }
   }
+
   if (participants.some((person) => !person.name.trim())) {
     return { error: 'Enter a name for each participant.' }
   }
+
   if (items.length === 0) {
     return { error: 'Add at least one item.' }
   }
 
-  if (tax === null || tip === null) {
-    return { error: 'Enter a valid tax and tip amount or percentage with up to two decimal places.' }
+  if (tax === null) {
+    return {
+      error: 'Enter a tax amount or percentage greater than 0, or select None.',
+    }
+  }
+
+  if (tip === null) {
+    return {
+      error: 'Enter a tip amount or percentage greater than 0, or select None.',
+    }
   }
 
   const foodByPerson = new Map(participants.map(({ id }) => [id, 0]))
+  const itemsByPerson = new Map(participants.map(({ id }) => [id, []]))
   const sharedItems = []
+
   for (const [index, item] of items.entries()) {
     const name = item.name.trim()
     const price = toCents(item.price)
-    const diners = participants.filter((person) => item.personIds.includes(person.id))
+    const diners = participants.filter((person) =>
+      item.personIds.includes(person.id),
+    )
 
     if (!name || price === null) {
-      return { error: `請填寫第 ${index + 1} 個品項的名稱和價格，價格最多兩位小數。` }
+      return { error: `Enter a name and valid price for item ${index + 1}.` }
     }
-    if (!diners.length) {
-      return { error: `請為「${name}」至少勾選一位分攤人員。` }
+
+    if (diners.length === 0) {
+      return { error: `Select at least one participant for "${name}".` }
     }
 
     const shares = allocateCents(price, diners.map(() => 1))
+
     diners.forEach(({ id }, personIndex) => {
-      foodByPerson.set(id, foodByPerson.get(id) + shares[personIndex])
+      const cents = shares[personIndex]
+
+      foodByPerson.set(id, foodByPerson.get(id) + cents)
+      itemsByPerson.get(id).push({
+        id: item.id,
+        name,
+        cents,
+      })
     })
 
     if (diners.length > 1) {
@@ -104,12 +130,16 @@ function calculateBill(participants, items, tax, tip) {
 
   const foodShares = participants.map(({ id }) => foodByPerson.get(id))
   const subtotal = foodShares.reduce((sum, amount) => sum + amount, 0)
+
   if (subtotal === 0 && (tax > 0 || tip > 0)) {
-    return { error: '有稅金或小費時，餐費小計須大於 $0.00 才能按比例分攤。' }
+    return {
+      error: 'The food subtotal must be greater than $0.00 to split tax or tip proportionally.',
+    }
   }
 
   const taxShares = allocateCents(tax, foodShares)
   const tipShares = allocateCents(tip, foodShares)
+
   return {
     subtotal,
     tax,
@@ -119,6 +149,7 @@ function calculateBill(participants, items, tax, tip) {
     participants: participants.map(({ id, name }, index) => ({
       id,
       name: name.trim(),
+      itemShares: itemsByPerson.get(id),
       food: foodShares[index],
       tax: taxShares[index],
       tip: tipShares[index],
@@ -127,7 +158,7 @@ function calculateBill(participants, items, tax, tip) {
   }
 }
 
-function MoneyInput({ value, onChange, placeholder = '0.00' }) {
+function MoneyInput({ value, onChange, placeholder = '0.00', readOnly = false }) {
   return (
     <span className="sb-money-input">
       <span aria-hidden="true">$</span>
@@ -136,18 +167,24 @@ function MoneyInput({ value, onChange, placeholder = '0.00' }) {
         inputMode="decimal"
         value={value}
         placeholder={placeholder}
+        readOnly={readOnly}
         onChange={(event) => onChange(event.target.value)}
       />
     </span>
   )
 }
 
-function shareText(result) {
+function shareText(result, payment) {
   const lines = result.participants.map(
     ({ name, total, food, tax, tip }) =>
-      `${name} ${money(total)}（餐費 ${money(food)}、稅金 ${money(tax)}、小費 ${money(tip)}）`,
+      `${name} ${decimalMoney(total)}（Meals ${decimalMoney(food)}、Taxes ${decimalMoney(tax)}、Tips ${decimalMoney(tip)}）`,
   )
-  return ['餐廳分帳', `帳單總額 ${money(result.total)}`, ...lines].join('\n')
+  const account = payment.account.trim()
+  const receipt = ['Items', `Total ${decimalMoney(result.total)}`, ...lines]
+  if (account) {
+    receipt.push('', `Pay via ${payment.method}: ${account}`)
+  }
+  return receipt.join('\n')
 }
 
 export default function App() {
@@ -160,6 +197,7 @@ export default function App() {
   const [copyStatus, setCopyStatus] = useState('')
   const nextId = useRef(7)
   const heading = useRef(null)
+  const [payment, setPayment] = useState({ method: 'Zelle', account: '' })
 
   useEffect(() => {
     if (result) heading.current?.focus()
@@ -211,6 +249,7 @@ export default function App() {
     setError('')
     setResult(null)
     setCopyStatus('')
+    setPayment({ method: 'Zelle', account: '' })
   }
 
   function submit(event) {
@@ -225,7 +264,7 @@ export default function App() {
 
   async function copyResult() {
     try {
-      await navigator.clipboard.writeText(shareText(result))
+      await navigator.clipboard.writeText(shareText(result, payment))
       setCopyStatus('copied')
     } catch {
       setCopyStatus('manual')
@@ -237,6 +276,17 @@ export default function App() {
   const tipCents = getFeeCents(tip, subtotal)
   const total = subtotal + (taxCents ?? 0) + (tipCents ?? 0)
 
+  function editBill() {
+    setResult(null)
+    setCopyStatus('')
+    window.scrollTo(0, 0)
+  }
+
+  function updatePayment(change) {
+    setPayment((current) => ({ ...current, ...change }))
+    setCopyStatus('')
+  }
+
   return (
     <div className="sb-app" lang="zh-Hant">
       <main className="sb-main">
@@ -246,69 +296,17 @@ export default function App() {
         </header>
 
         {result ? (
-          <>
-            <div className="sb-intro">
-              <h1 ref={heading} tabIndex={-1}>分帳結果</h1>
-              <p>每人應付金額已包含稅金和小費。</p>
-            </div>
-            <section className="sb-summary" aria-label="帳單總額">
-              <div className="sb-summary-label">帳單總額</div>
-              <div className="sb-summary-total">{money(result.total)}</div>
-              <div className="sb-summary-parts">
-                <span>餐費 {money(result.subtotal)}</span>
-                <span>稅金 {money(result.tax)}</span>
-                <span>小費 {money(result.tip)}</span>
-              </div>
-            </section>
-            <section className="sb-card">
-              <h2>每人應付</h2>
-              <ul className="sb-results">
-                {result.participants.map((person) => (
-                  <li key={person.id}>
-                    <div>
-                      <strong>{person.name}</strong>
-                      <p>
-                        餐費 {money(person.food)} · 稅金 {money(person.tax)} · 小費 {money(person.tip)}
-                      </p>
-                    </div>
-                    <strong className="sb-amount">{money(person.total)}</strong>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            {result.sharedItems.length > 0 && (
-              <section className="sb-card">
-                <h2>共享品項</h2>
-                <ul className="sb-results">
-                  {result.sharedItems.map((item) => (
-                    <li key={item.id}>
-                      <div>
-                        <strong>{item.name}</strong>
-                        <p>{item.diners.map((person) => `${person.name} ${money(person.cents)}`).join(' · ')}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            <div className="sb-stack">
-              <button className="sb-primary" type="button" onClick={copyResult}>複製分帳明細</button>
-              <button className="sb-secondary" type="button" onClick={() => {
-                setResult(null)
-                setCopyStatus('')
-                window.scrollTo(0, 0)
-              }}>
-                返回修改帳單
-              </button>
-            </div>
-            {copyStatus === 'copied' && <p role="status" className="sb-feedback">已複製，可以貼到群組。</p>}
-            {copyStatus === 'manual' && (
-              <label className="sb-label">
-                請手動選取並複製明細
-                <textarea readOnly rows={6} value={shareText(result)} />
-              </label>
-            )}
-          </>
+          <ResultCard
+            result={result}
+            headingRef={heading}
+            money={decimalMoney}
+            copyStatus={copyStatus}
+            manualCopyText={copyStatus === 'manual' ? shareText(result, payment) : ''}
+            onCopy={copyResult}
+            onEdit={editBill}
+            payment={payment}
+            onPaymentChange={updatePayment}
+          />
         ) : (
           <>
             <div className="sb-intro">
@@ -334,7 +332,7 @@ export default function App() {
                 onChangeItem={changeItem}
                 MoneyInput={MoneyInput}
                 toCents={toCents}
-                money={money}
+                money={decimalMoney}
               />
 
               <FeesCard
@@ -347,7 +345,7 @@ export default function App() {
 
               <div className="sb-total">
                 <span>Total Billing</span>
-                <strong>{money(total)}</strong>
+                <strong>{decimalMoney(total)}</strong>
               </div>
               {error && <p className="sb-error" role="alert">{error}</p>}
               <button className="sb-primary" type="submit">Calculate</button>
