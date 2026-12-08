@@ -19,6 +19,9 @@ export default function ItemsCard({
       {items.map((item, itemIndex) => {
         const priceInCents = toCents(item.price)
         const dinerCount = item.personIds.length
+        const allSelected =
+          participants.length > 0 &&
+          participants.every((person) => item.personIds.includes(person.id))
 
         return (
           <section
@@ -58,6 +61,22 @@ export default function ItemsCard({
             <fieldset className="sb-diners">
               <legend>Share Participants</legend>
               <div className="sb-choices">
+                {participants.length > 0 && (
+                  <label className="sb-choice">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={(event) => {
+                        const personIds = event.target.checked
+                          ? participants.map((person) => person.id)
+                          : []
+
+                        onChangeItem(item.id, { personIds })
+                      }}
+                    />
+                    <span>All</span>
+                  </label>
+                )}
                 {participants.map((person, index) => (
                   <label className="sb-choice" key={person.id}>
                     <input
