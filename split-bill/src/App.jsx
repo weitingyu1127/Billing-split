@@ -4,6 +4,7 @@ import ParticipantCard from './components/ParticipantCard.jsx'
 import ItemsCard from './components/ItemsCard.jsx'
 import FeesCard from './components/FeesCard.jsx'
 import ResultCard from './components/ResultCard.jsx'
+import ReceiptScanner from './components/ReceiptScanner.jsx'
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -197,6 +198,9 @@ export default function App() {
   const [copyStatus, setCopyStatus] = useState('')
   const nextId = useRef(7)
   const heading = useRef(null)
+  const receiptCamera = useRef(null)
+  const [receiptBusy, setReceiptBusy] = useState(false)
+  const [receiptVersion, setReceiptVersion] = useState(0)
   const [payment, setPayment] = useState({ method: 'Zelle', account: '' })
 
   useEffect(() => {
@@ -242,6 +246,7 @@ export default function App() {
   }
 
   function newBill() {
+    setReceiptVersion((version) => version + 1)
     setparticipants([])
     setItems([])
     setTax({ mode: 'amount', value: '' })
@@ -252,8 +257,31 @@ export default function App() {
     setPayment({ method: 'Zelle', account: '' })
   }
 
+  function importReceipt(receipt) {
+    if (items.length > 0 && !window.confirm('Replace the current items, tax, and tip with this receipt?')) {
+      return false
+    }
+
+    function feeFromReceipt(cents) {
+      if (cents === null) return { mode: 'amount', value: '' }
+      if (cents === 0) return { mode: 'none', value: '0' }
+      return { mode: 'amount', value: (cents / 100).toFixed(2) }
+    }
+
+    setItems(receipt.items.map((item) => ({
+      id: nextId.current++,
+      name: item.name,
+      price: (item.cents / 100).toFixed(2),
+      personIds: [],
+    })))
+    setTax(feeFromReceipt(receipt.taxCents))
+    setTip(feeFromReceipt(receipt.tipCents))
+    setError('')
+  }
+
   function submit(event) {
     event.preventDefault()
+    if (receiptBusy) return
     const calculation = calculateBill(participants, items, taxCents, tipCents)
     setError(calculation.error ?? '')
     if (calculation.error) return
@@ -312,7 +340,11 @@ export default function App() {
             <div className="sb-intro">
               <div className="sb-heading">
                 <h1 className='black-word'>Input Billing</h1>
-                <button className="sb-secondary" type="button" onClick={newBill}>＋ New Bill</button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <button className="sb-secondary" type="button" onClick={newBill} disabled={receiptBusy}>
+                    ＋ New Bill
+                  </button>
+                </div>
               </div>
               <p>Enter each dish, then select the participants splitting it.</p>
             </div>
@@ -322,6 +354,13 @@ export default function App() {
                 onAddPerson={addPerson}
                 onRemovePerson={removePerson}
                 onNameChange={updatePersonName}
+              />
+
+              <ReceiptScanner
+                key={receiptVersion}
+                cameraRef={receiptCamera}
+                onBusyChange={setReceiptBusy}
+                onImport={importReceipt}
               />
 
               <ItemsCard
@@ -348,7 +387,7 @@ export default function App() {
                 <strong>{decimalMoney(total)}</strong>
               </div>
               {error && <p className="sb-error" role="alert">{error}</p>}
-              <button className="sb-primary" type="submit">Calculate</button>
+              <button className="sb-primary" type="submit" disabled={receiptBusy}>Calculate</button>
             </form>
           </>
         )}
